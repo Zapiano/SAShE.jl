@@ -65,7 +65,7 @@ Tuple `(Φₙ, Φ²ₙ)`, in the same shape as
 """
 function analyze(
     model::DataModel, n_permutations::Integer, ::PickAndFreeze; rng::AbstractRNG=default_rng()
-)::Tuple{Matrix{Float64}, Matrix{Float64}}
+)::Tuple{Matrix{Float64},Matrix{Float64}}
     Xm = Matrix(model.X)
     Y = model.Y
     n_samples, n_factors = size(Xm)
@@ -209,7 +209,7 @@ to [`shapley_effects`](@ref) or [`confint`](@ref) as usual.
 function analyze(
     model::DataModel, n_permutations::Integer, ::DoubleMonteCarlo;
     N_I::Integer=3, rng::AbstractRNG=default_rng(),
-)::Tuple{Matrix{Float64}, Matrix{Float64}}
+)::Tuple{Matrix{Float64},Matrix{Float64}}
     N_I >= 2 ||
         throw(ArgumentError("N_I must be ≥ 2 to estimate a sample variance, got $N_I"))
 

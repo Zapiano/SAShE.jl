@@ -87,7 +87,7 @@ function _nearest_neighbour_indices(
     if k > n_samples - 1
         throw(ArgumentError(
             "Requested $k neighbours but only $(n_samples - 1) other sample " *
-            "points are available in the dataset.",
+                "points are available in the dataset.",
         ))
     end
 
@@ -96,7 +96,7 @@ function _nearest_neighbour_indices(
     isnothing(bad) || throw(
         ArgumentError(
             "Factor (column) $(coords[bad]) contains NaN, so nearest-neighbour distances " *
-            "are undefined. Remove or impute the missing values before analyzing.",
+                "are undefined. Remove or impute the missing values before analyzing.",
         ),
     )
 
@@ -129,7 +129,7 @@ function _nearest_neighbour_indices(
         # is accounted for and the k-th and (k+1)-th distances differ — then no tie group
         # straddles the cut and the first `k` are the answer whatever the tie-break says.
         if m == n_samples ||
-            (self_pos !== nothing && length(dists) > k && dists[k] != dists[k + 1])
+            (self_pos !== nothing && length(dists) > k && dists[k] != dists[k+1])
             tie_order = sortperm(collect(zip(dists, randperm(rng, length(dists)))))
             return idxs[tie_order[1:k]]
         end
