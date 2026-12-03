@@ -65,29 +65,51 @@ Tuple `(Φₙ, Φ²ₙ)`, in the same shape as
 """
 function analyze(
     model::DataModel, n_permutations::Integer, ::PickAndFreeze; rng::AbstractRNG=default_rng()
-)::Tuple{Matrix{Float64}, Matrix{Float64}}
-    Xm = Matrix(model.X)
+)::Tuple{Matrix{Float64},Matrix{Float64}}
+    Xm = _standardize_columns(Matrix(model.X))
     Y = model.Y
     n_samples, n_factors = size(Xm)
     Ȳ = mean(Y)
     var_y = var(Y)
 
+    # Checked once here rather than per neighbour search, which `_nn_bruteforce` skips.
+    n_samples >= 2 || throw(
+        ArgumentError(
+            "Need at least 2 rows to find a nearest neighbour besides the reference row, " *
+                "got $n_samples.",
+        ),
+    )
+
+    bad = findfirst(j -> any(isnan, @view Xm[:, j]), 1:n_factors)
+    isnothing(bad) || throw(
+        ArgumentError(
+            "Factor (column) $bad contains NaN, so nearest-neighbour distances " *
+                "are undefined. Remove or impute the missing values before analyzing.",
+        ),
+    )
+
     Φₙ_increments = zeros(n_factors, n_permutations)
     Φₙ²_increments = zeros(n_factors, n_permutations)
+    buf = Vector{Float64}(undef, n_samples)    # squared distances to the reference row
 
     for m ∈ 1:n_permutations
         σ = randperm(rng, n_factors)
         s = rand(rng, 1:n_samples)
 
+        # The reference row `s` is fixed along a permutation and the coalition grows by one
+        # column per step (it is exactly `σ[1:i]`), so `buf` is extended by that one column
+        # rather than recomputed over the whole coalition — same sums, same order, so the
+        # result is bit-identical to calling `_nn_bruteforce(Xm, s, σ[1:i], buf)` each step.
+        fill!(buf, 0.0)
         prevW = 0.0
         for i ∈ 1:n_factors
-            # The coalition after `i` steps is exactly the permutation's first `i` entries,
-            # so it needs no accumulator of its own.
-            u = @view σ[1:i]
             W = if i == n_factors
                 var_y
             else
-                _nearest_neighbour_pick_freeze(Xm, Y, Ȳ, s, u; rng=rng)
+                _accumulate_sq_dist!(buf, Xm, s, σ[i])
+                # [1]'s N_I = 2 pairing: `Y[s]` times its single nearest neighbour's `Y`
+                # (see `_nearest_neighbour_pick_freeze`).
+                Y[s] * Y[_nearest_from_sq_dists(buf, s; rng=rng)] - Ȳ^2
             end
 
             Δ = W - prevW
@@ -184,7 +206,7 @@ to [`shapley_effects`](@ref) or [`confint`](@ref) as usual.
 function analyze(
     model::DataModel, n_permutations::Integer, ::DoubleMonteCarlo;
     N_I::Integer=3, rng::AbstractRNG=default_rng(),
-)::Tuple{Matrix{Float64}, Matrix{Float64}}
+)::Tuple{Matrix{Float64},Matrix{Float64}}
     N_I >= 2 ||
         throw(ArgumentError("N_I must be ≥ 2 to estimate a sample variance, got $N_I"))
 
