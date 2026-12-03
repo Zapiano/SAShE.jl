@@ -89,22 +89,30 @@ function analyze(
         ),
     )
 
+    Xm = _standardize_columns(Xm)    # once, after validation, for every distance below
+
     Φₙ_increments = zeros(n_factors, n_permutations)
     Φₙ²_increments = zeros(n_factors, n_permutations)
+    buf = Vector{Float64}(undef, n_samples)    # squared distances to the reference row
 
     for m ∈ 1:n_permutations
         σ = randperm(rng, n_factors)
         s = rand(rng, 1:n_samples)
 
+        # The reference row `s` is fixed along a permutation and the coalition grows by one
+        # column per step (it is exactly `σ[1:i]`), so `buf` is extended by that one column
+        # rather than recomputed over the whole coalition — same sums, same order, so the
+        # result is bit-identical to calling `_nn_bruteforce(Xm, s, σ[1:i], buf)` each step.
+        fill!(buf, 0.0)
         prevW = 0.0
         for i ∈ 1:n_factors
-            # The coalition after `i` steps is exactly the permutation's first `i` entries,
-            # so it needs no accumulator of its own.
-            u = @view σ[1:i]
             W = if i == n_factors
                 var_y
             else
-                _nearest_neighbour_pick_freeze(Xm, Y, Ȳ, s, u; rng=rng)
+                _accumulate_sq_dist!(buf, Xm, s, σ[i])
+                # [1]'s N_I = 2 pairing: `Y[s]` times its single nearest neighbour's `Y`
+                # (see `_nearest_neighbour_pick_freeze`).
+                Y[s] * Y[_nearest_from_sq_dists(buf, s; rng=rng)] - Ȳ^2
             end
 
             Δ = W - prevW

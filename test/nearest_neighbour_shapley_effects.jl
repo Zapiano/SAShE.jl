@@ -211,3 +211,41 @@ end
     @test W4 ≈ var([Y[1], Y[3], Y[4], Y[5]])
     @test W4 ≈ var([0.0, 17.0, 29.0, 28.0])
 end
+
+@testset "DataModel + PickAndFreeze: incremental distances match recomputing from scratch, bit for bit" begin
+    # Reference implementation: the same estimator, but calling `_nn_bruteforce` with the full
+    # coalition `σ[1:i]` at every step, so nothing is carried between steps.
+    function reference_analyze(X::DataFrame, Y, n_permutations, rng)
+        Xm = SAShE._standardize_columns(Matrix(X))
+        n, p = size(Xm)
+        Ȳ, var_y = mean(Y), var(Y)
+        Φ = zeros(p, n_permutations)
+        Φ² = zeros(p, n_permutations)
+        buf = Vector{Float64}(undef, n)
+        for m in 1:n_permutations
+            σ = randperm(rng, p)
+            s = rand(rng, 1:n)
+            prevW = 0.0
+            for i in 1:p
+                W = i == p ? var_y :
+                    Y[s] * Y[SAShE._nn_bruteforce(Xm, s, σ[1:i], buf; rng=rng)] - Ȳ^2
+                Δ = W - prevW
+                Φ[σ[i], m] = Δ / n_permutations
+                Φ²[σ[i], m] = Δ^2 / n_permutations
+                prevW = W
+            end
+        end
+        return Φ, Φ²
+    end
+
+    for (label, X) in (
+        "continuous" => DataFrame(rand(MersenneTwister(5), 80, 6), :auto),
+        "discrete (ties)" => DataFrame(Float64.(rand(MersenneTwister(6), 1:3, 80, 6)), :auto),
+    )
+        Y = rand(MersenneTwister(7), 80)
+        got = analyze(DataModel(X, Y), 25, PickAndFreeze(); rng=MersenneTwister(11))
+        want = reference_analyze(X, Y, 25, MersenneTwister(11))
+        @test got[1] == want[1]
+        @test got[2] == want[2]
+    end
+end
