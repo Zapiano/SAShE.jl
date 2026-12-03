@@ -72,6 +72,23 @@ function analyze(
     Ȳ = mean(Y)
     var_y = var(Y)
 
+    # Checked once up front rather than once per neighbour search; the 1-row check comes
+    # first because a 1-row `std` is NaN and would otherwise surface as a misleading NaN error.
+    n_samples >= 2 || throw(
+        ArgumentError(
+            "Need at least 2 rows to find a nearest neighbour besides the reference row, " *
+            "got $n_samples.",
+        ),
+    )
+
+    bad = findfirst(j -> any(isnan, @view Xm[:, j]), 1:n_factors)
+    isnothing(bad) || throw(
+        ArgumentError(
+            "Factor (column) $bad contains NaN, so nearest-neighbour distances " *
+            "are undefined. Remove or impute the missing values before analyzing.",
+        ),
+    )
+
     Φₙ_increments = zeros(n_factors, n_permutations)
     Φₙ²_increments = zeros(n_factors, n_permutations)
 
