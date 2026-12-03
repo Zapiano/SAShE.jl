@@ -65,7 +65,29 @@ end
     X = DataFrame(randn(1, 3), [:x1, :x2, :x3])  # only 1 row: N_I=1 needs ≥2
     Y = collect(sum.(eachrow(X)))
 
-    @test_throws ArgumentError SAShE.analyze(DataModel(X, Y), 10, PickAndFreeze())
+    err = try
+        SAShE.analyze(DataModel(X, Y), 10, PickAndFreeze())
+        nothing
+    catch e
+        e
+    end
+    @test err isa ArgumentError
+    @test occursin("at least 2 rows", err.msg)   # not the NaN message a 1-row `std` would give
+end
+
+@testset "DataModel + PickAndFreeze: a NaN column is rejected, naming the right factor" begin
+    X = DataFrame(randn(20, 3), [:x1, :x2, :x3])
+    X.x2[7] = NaN
+    Y = randn(20)
+
+    err = try
+        SAShE.analyze(DataModel(X, Y), 5, PickAndFreeze())
+        nothing
+    catch e
+        e
+    end
+    @test err isa ArgumentError
+    @test occursin("column) 2", err.msg)
 end
 
 @testset "DataModel + DoubleMonteCarlo: correctness vs. independent-linear closed form" begin
