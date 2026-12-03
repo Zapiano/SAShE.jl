@@ -100,7 +100,17 @@ function _nearest_neighbour_indices(
         ),
     )
 
-    Xs = permutedims(_standardize_columns(@view X[:, coords]))
+    # Standardize straight into the transposed layout the tree wants, skipping the
+    # intermediate standardized copy.
+    Xs = Matrix{Float64}(undef, length(coords), n_samples)
+    @inbounds for (r, j) in enumerate(coords)
+        col = view(X, :, j)
+        σ = std(col)
+        σ = iszero(σ) ? one(σ) : σ
+        for i in 1:n_samples
+            Xs[r, i] = col[i] / σ
+        end
+    end
     query = Xs[:, l]
     tree = BallTree(Xs)
 
