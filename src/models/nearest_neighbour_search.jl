@@ -127,3 +127,105 @@ function _nearest_neighbour_indices(
         m = min(n_samples, 2m)
     end
 end
+
+
+"""
+    _nn_bruteforce(Xs, l, coords, buf; rng=default_rng())::Int64
+
+Index, in `1:size(Xs, 1)`, of the single nearest neighbour of row `l`, restricted to the
+columns in `coords`, **excluding `l` itself** — the `k = 1` case of
+[`_nearest_neighbour_indices`](@ref), found by an exact brute-force scan instead of a
+`BallTree`. For one query against a coalition used only once, this avoids building a tree
+that is thrown away immediately, and allocates nothing beyond the caller's `buf`.
+
+`Xs` is expected to be **already standardized** (see [`_standardize_columns`](@ref)) — do
+that once for the whole matrix, not per call: columns scale independently, so a column subset
+of the standardized matrix is the standardized subset. Distance is squared standardized
+Euclidean; squaring doesn't change the ordering, only avoids a `sqrt` per row.
+
+Ties at the minimum distance are broken uniformly at random, as in
+[`_nearest_neighbour_indices`](@ref) ([1]'s Assumption 7), rather than by row order. This is
+done in the same pass as the minimum search by reservoir sampling: the `t`-th row found tied
+at the current minimum replaces the choice with probability `1/t`, which leaves every tied row
+equally likely without having to collect them. `rng` is only consumed when a tie occurs.
+Rows identical to `l` in `coords` (distance zero) are valid neighbours and take part in
+tie-breaking; only `l` itself is excluded, by index.
+
+!!! note
+    The original draws a `randperm` on every call, whether or not there is a tie, so this
+    consumes the `rng` stream differently. Same-seed results will therefore differ from the
+    `BallTree` path even though the neighbour distribution is identical. Neighbours agree
+    whenever there are no ties.
+
+# Arguments
+- `Xs` : Standardized sample matrix, rows = observations, columns = coordinates.
+- `l` : Row index, in `1:size(Xs, 1)`, of the query point.
+- `coords` : Column indices to restrict the distance computation to (the coalition).
+- `buf` : Scratch vector of length `size(Xs, 1)`, overwritten; reuse it across calls.
+- `rng` : Random number generator used for tie-breaking (keyword, optional).
+
+# Returns
+The row index of the nearest neighbour of `l`.
+"""
+function _nn_bruteforce(
+    Xs::AbstractMatrix{<:Real}, l::Integer, coords::AbstractVector{<:Integer},
+    buf::AbstractVector{Float64}; rng::AbstractRNG=default_rng(),
+)::Int64
+    fill!(buf, 0.0)
+    for j in coords
+        _accumulate_sq_dist!(buf, Xs, l, j)
+    end
+    return _nearest_from_sq_dists(buf, l; rng=rng)
+end
+
+"""
+    _accumulate_sq_dist!(buf, Xs, l, j)
+
+Add column `j`'s squared difference from row `l` to every entry of `buf`:
+`buf[i] += (Xs[i, j] - Xs[l, j])²`. Squared standardized Euclidean distance is a sum over
+coordinates, so growing a coalition by one column only needs this one call rather than
+recomputing the distances from scratch — see [`_nn_bruteforce`](@ref), which calls it once per
+column, and `analyze(::DataModel, ::Integer, ::PickAndFreeze)`, which calls it once per step
+of a permutation (the reference row `l` is fixed along a permutation).
+
+Reads one contiguous column of `Xs` (column-major storage). Additions happen in call order,
+so accumulating columns in the same order as a from-scratch sum gives bit-identical results.
+"""
+function _accumulate_sq_dist!(
+    buf::AbstractVector{Float64}, Xs::AbstractMatrix{<:Real}, l::Integer, j::Integer
+)
+    ql = Xs[l, j]
+    @inbounds @simd for i in axes(Xs, 1)
+        d = Xs[i, j] - ql
+        buf[i] += d * d
+    end
+    return buf
+end
+
+"""
+    _nearest_from_sq_dists(buf, l; rng=default_rng())::Int64
+
+Index of the smallest entry of `buf` other than `l`, with exact ties broken uniformly at
+random by reservoir sampling (see [`_nn_bruteforce`](@ref) for the details and for the
+`rng`-consumption note). `buf[i]` is the squared distance from row `i` to row `l`.
+"""
+function _nearest_from_sq_dists(
+    buf::AbstractVector{Float64}, l::Integer; rng::AbstractRNG=default_rng()
+)::Int64
+    best = Inf
+    ties = 0
+    chosen = 0
+    @inbounds for i in eachindex(buf)
+        i == l && continue
+        d = buf[i]
+        if d < best
+            best = d
+            ties = 1
+            chosen = i
+        elseif d == best
+            ties += 1
+            rand(rng, 1:ties) == 1 && (chosen = i)
+        end
+    end
+    return chosen
+end

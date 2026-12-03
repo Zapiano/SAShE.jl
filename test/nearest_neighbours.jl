@@ -145,3 +145,62 @@ end
     expected = n_draws / n_ties
     @test all(abs(c - expected) < 0.3 * expected for c in values(counts))
 end
+
+@testset "_nn_bruteforce: agrees with the BallTree search on continuous data" begin
+    rng = MersenneTwister(1357)
+    n, p = 200, 12
+    Xs = SAShE._standardize_columns(rand(rng, n, p))
+    buf = Vector{Float64}(undef, n)
+
+    mismatches = 0
+    for _ in 1:500
+        l = rand(rng, 1:n)
+        coords = randperm(rng, p)[1:rand(rng, 1:(p - 1))]
+        mismatches += SAShE._nn_bruteforce(Xs, l, coords, buf) !=
+                      only(SAShE._nearest_neighbour_indices(Xs, l, coords, 1))
+    end
+    @test mismatches == 0
+end
+
+@testset "_nn_bruteforce: excludes the query row, restricts to coords, uses a column subset" begin
+    # Same layout as the BallTree coordinate-subset test above.
+    X = [0.0 0.0
+         0.1 100.0
+         100.0 0.1]
+    buf = Vector{Float64}(undef, 3)
+
+    @test SAShE._nn_bruteforce(X, 1, [1], buf) == 2
+    @test SAShE._nn_bruteforce(X, 1, [2], buf) == 3
+
+    # A duplicate of the query row is a valid (distance-zero) neighbour; the query itself isn't.
+    Xd = [1.0 1.0
+          1.0 1.0
+          5.0 5.0]
+    @test SAShE._nn_bruteforce(Xd, 1, [1, 2], Vector{Float64}(undef, 3)) == 2
+    @test SAShE._nn_bruteforce(Xd, 2, [1, 2], Vector{Float64}(undef, 3)) == 1
+end
+
+@testset "_nn_bruteforce: tie-breaking is uniform, and rng is only used on ties" begin
+    X = [0.0 0.0
+         1.0 0.0
+         -1.0 0.0
+         0.0 1.0
+         0.0 -1.0]
+    buf = Vector{Float64}(undef, 5)
+    rng = MersenneTwister(2468)
+
+    n_draws = 4000
+    counts = Dict(i => 0 for i in 2:5)
+    for _ in 1:n_draws
+        counts[SAShE._nn_bruteforce(X, 1, [1, 2], buf; rng=rng)] += 1
+    end
+    expected = n_draws / length(counts)
+    @test all(abs(c - expected) < 0.15 * expected for c in values(counts))
+
+    # Tie-free data: the result must not depend on, or advance, the rng.
+    Xl = reshape(Float64.(1:10), 10, 1)
+    r = MersenneTwister(1)
+    state = copy(r)
+    @test SAShE._nn_bruteforce(Xl, 1, [1], Vector{Float64}(undef, 10); rng=r) == 2
+    @test r == state
+end
